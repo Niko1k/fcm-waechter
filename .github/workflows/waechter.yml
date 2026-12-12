@@ -2,7 +2,9 @@ name: Groessen-Waechter
 
 on:
   schedule:
-    - cron: "*/30 * * * *"     # alle 30 Minuten (GitHub kann sich etwas verspaeten)
+    - cron: "13,43 * * * *"   # Pruefung alle 30 Minuten (GitHub kann sich etwas verspaeten)
+    - cron: "7 8 * * *"       # Statusbericht ca. 9:07 Uhr (Winterzeit; Sommerzeit 10:07)
+    - cron: "7 18 * * *"      # Statusbericht ca. 19:07 Uhr (Winterzeit; Sommerzeit 20:07)
   push:
     paths: ["test-trigger.txt"]   # Aenderung an dieser Datei startet einen Testlauf
   workflow_dispatch:
@@ -11,6 +13,13 @@ on:
         description: "Testlauf mit den Softshell-Handschuhen"
         type: boolean
         default: true
+
+permissions:
+  contents: write   # um sich die Groessen in state.json zu merken
+
+concurrency:
+  group: waechter
+  cancel-in-progress: false
 
 jobs:
   check:
@@ -37,7 +46,19 @@ jobs:
         env:
           PRODUCT_URL: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.test_handschuhe)) && env.TEST_URL || env.JACKE_URL }}
           TEST_MODE: ${{ github.event_name != 'schedule' }}
+          DAILY_STATUS: ${{ github.event.schedule == '7 8 * * *' || github.event.schedule == '7 18 * * *' }}
         run: python watch.py
+
+      - name: Groessen merken
+        if: always() && github.event_name == 'schedule'
+        run: |
+          git config user.name "waechter-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state.json
+          if git diff --cached --quiet; then echo "Keine Aenderung"; exit 0; fi
+          git commit -m "Groessen-Stand aktualisiert"
+          git pull --rebase
+          git push
 
       - name: Screenshot und HTML speichern
         if: always()

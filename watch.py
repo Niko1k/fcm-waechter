@@ -6,9 +6,10 @@ Umgebungsvariablen:
   PRODUCT_URL  Produktseite
   SIZE         Groesse, z. B. L
   NTFY_TOPIC   ntfy-Thema fuer Push aufs Handy
-  TEST_MODE    "true" -> immer Status-Push senden (auch wenn ausverkauft)
+  TEST_MODE    "true" -> immer Status-Push senden, Zustand nicht speichern
+  DAILY_STATUS "true" -> zusaetzlich kurzen Statusbericht senden
 
-Exit-Codes: 0 = Pruefung geklappt, 1 = Groesse nicht erkannt / Fehler (GitHub schickt dann eine Mail)
+Benachrichtigt nur bei Aenderungen (merkt sich die Groessen in state.json).
 """
 
 import json
@@ -18,6 +19,7 @@ import time
 import urllib.request
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 
@@ -101,7 +103,10 @@ CHECK_JS = r"""
       walk(JSON.parse(s.textContent));
     } catch (e) {}
   }
-  return results;
+  const swatches = [...document.querySelectorAll(".swatch-option")]
+    .filter(e => textOf(e))
+    .map(e => ({text: textOf(e), unavailable: e.offsetParent === null ? "hidden" : unavailable(e)}));
+  return {found: results, swatches: swatches};
 }
 """
 
@@ -182,44 +187,101 @@ def run():
         time.sleep(3)
 
         save_debug(page, "seite")
-        found = page.evaluate(CHECK_JS, {"size": SIZE, "badWords": UNAVAILABLE_WORDS})
-        # Magento blendet ausverkaufte Groessen teils komplett aus -> andere Groessen da, L fehlt
-        other_sizes = page.evaluate(
-            "() => [...document.querySelectorAll('.swatch-option.text, .swatch-option')]"
-            ".map(e => (e.innerText || '').trim()).filter(Boolean)")
-        log(f"Größenauswahl auf der Seite: {other_sizes}")
-        (OUT / "gefunden.json").write_text(json.dumps(found, ensure_ascii=False, indent=2), encoding="utf-8")
+        res = page.evaluate(CHECK_JS, {"size": SIZE, "badWords": UNAVAILABLE_WORDS})
+        (OUT / "gefunden.json").write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
         browser.close()
 
-    log(f"Gefundene Elemente für {SIZE}: {json.dumps(found, ensure_ascii=False)}")
-    if not found:
-        if other_sizes:
-            return "ausverkauft", f"Größe {SIZE} wird nicht angeboten (vorhanden: {', '.join(other_sizes)})"
-        return "unklar", f"Größe {SIZE} nicht auf der Seite erkannt"
-    if any(not f["unavailable"] for f in found):
-        return "verfuegbar", f"Größe {SIZE} ist auswählbar"
-    return "ausverkauft", f"Größe {SIZE} ist ausverkauft"
+    found, swatches = res["found"], res["swatches"]
+    log(f"Elemente für {SIZE}: {json.dumps(found, ensure_ascii=False)}")
+    log(f"Größen-Kacheln: {json.dumps(swatches, ensure_ascii=False)}")
+
+    l_available = any(not f["unavailable"] for f in found)
+    if swatches:
+        sizes = []
+        for sw in swatches:
+            if not sw["unavailable"] and sw["text"] not in sizes:
+                sizes.append(sw["text"])
+        if l_available and SIZE not in sizes:
+            sizes.append(SIZE)
+    else:
+        sizes = [SIZE] if l_available else []
+
+    if not found and not swatches:
+        return "unklar", f"Größe {SIZE} nicht auf der Seite erkannt", None
+    if l_available:
+        return "verfuegbar", f"Größe {SIZE} ist auswählbar", sizes
+    return "ausverkauft", f"Größe {SIZE} ist ausverkauft", sizes
+
+
+STATE_FILE = Path("state.json")
+DAILY_STATUS = os.environ.get("DAILY_STATUS", "false").lower() == "true"
+
+
+def fmt(sizes):
+    return ", ".join(sizes) if sizes else "keine"
 
 
 def main():
     try:
-        status, info = run()
+        status, info, sizes = run()
     except Exception as e:
-        status, info = "fehler", str(e)
-    log(f"ERGEBNIS: {status} – {info}")
+        status, info, sizes = "fehler", str(e), None
+    log(f"ERGEBNIS: {status} – {info} – verfügbare Größen: {sizes}")
 
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:
-            f.write(f"### Ergebnis: {status}\n{info}\n\n{URL}\n")
+            f.write(f"### Ergebnis: {status}\n{info}\n\nVerfügbare Größen: {fmt(sizes or [])}\n\n{URL}\n")
 
-    if status == "verfuegbar":
-        push(f"Groesse {SIZE} verfuegbar!", "Jetzt schnell bestellen – tippen öffnet den Shop.",
-             priority="urgent", tags="rotating_light")
-    elif TEST_MODE:
-        push(f"Test: Groesse {SIZE} = {status}", info)
+    if TEST_MODE:
+        push(f"Test: Groesse {SIZE} = {status}", f"{info}\nVerfügbar: {fmt(sizes or [])}")
+        sys.exit(0 if sizes is not None else 1)
 
-    sys.exit(0 if status in ("verfuegbar", "ausverkauft") else 1)
+    state = json.loads(STATE_FILE.read_text(encoding="utf-8")) if STATE_FILE.exists() else {}
+    first_run = URL not in state
+    st = state.setdefault(URL, {"available": [], "problems": 0})
+    now_berlin = datetime.now(ZoneInfo("Europe/Berlin")).strftime("%d.%m. %H:%M")
+
+    if sizes is None:
+        st["problems"] = st.get("problems", 0) + 1
+        if st["problems"] == 3:
+            push("Waechter: Problem", f"Die Seite konnte 3x hintereinander nicht geprüft werden ({info}). "
+                 "Ich melde mich, sobald es wieder klappt.", priority="default", tags="warning")
+        if DAILY_STATUS:
+            push("Waechter-Status", f"Letzte Prüfung fehlgeschlagen: {info}\n"
+                 f"Zuletzt bekannt verfügbar: {fmt(st['available'])}", priority="low", tags="warning")
+    else:
+        if st.get("problems", 0) >= 3:
+            push("Waechter laeuft wieder", "Die Seite kann wieder geprüft werden.", priority="low", tags="white_check_mark")
+        st["problems"] = 0
+        prev = st.get("available", [])
+        new = [x for x in sizes if x not in prev]
+        gone = [x for x in prev if x not in sizes]
+
+        if first_run:
+            push("Waechter aktiv", f"Überwache Größe {SIZE}. Aktuell verfügbar: {fmt(sizes)}",
+                 priority="urgent" if SIZE in sizes else "default", tags="eyes")
+        elif SIZE in new:
+            push(f"Groesse {SIZE} verfuegbar!", "Jetzt schnell bestellen – tippen öffnet den Shop.",
+                 priority="urgent", tags="rotating_light")
+        elif new:
+            push("Neue Groessen verfuegbar", f"Neu: {fmt(new)} – {SIZE} weiterhin ausverkauft.",
+                 priority="default", tags="shopping_cart")
+        if SIZE in gone:
+            push(f"Groesse {SIZE} wieder weg", f"{SIZE} ist wieder ausverkauft.", priority="low", tags="x")
+
+        if DAILY_STATUS and not first_run:
+            if SIZE in sizes:
+                text = f"{SIZE} ist VERFÜGBAR! Alle verfügbaren Größen: {fmt(sizes)}"
+            else:
+                text = f"Noch nichts Neues – {SIZE} ausverkauft. Verfügbar: {fmt(sizes)}"
+            push("Waechter-Status", f"{text}\n(Prüfung {now_berlin})", priority="low", tags="calendar")
+        st["available"] = sizes
+
+    if DAILY_STATUS:
+        st["last_daily"] = now_berlin
+    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    sys.exit(0)
 
 
 if __name__ == "__main__":
