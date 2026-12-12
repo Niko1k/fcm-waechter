@@ -118,7 +118,7 @@ def log(msg):
     print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
 
 
-def push(title, message, priority="default", tags="shopping_cart"):
+def push(title, message, priority="high", tags="shopping_cart"):
     if not NTFY_TOPIC:
         log("Kein NTFY_TOPIC gesetzt – kein Push.")
         return
@@ -252,13 +252,13 @@ def main():
         st["problems"] = st.get("problems", 0) + 1
         if st["problems"] == 3:
             push("Waechter: Problem", f"Die Seite konnte 3x hintereinander nicht geprüft werden ({info}). "
-                 "Ich melde mich, sobald es wieder klappt.", priority="default", tags="warning")
+                 "Ich melde mich, sobald es wieder klappt.", priority="high", tags="warning")
         if DAILY_STATUS:
             push("Waechter-Status", f"Letzte Prüfung fehlgeschlagen: {info}\n"
-                 f"Zuletzt bekannt verfügbar: {fmt(st['available'])}", priority="low", tags="warning")
+                 f"Zuletzt bekannt verfügbar: {fmt(st['available'])}", priority="high", tags="warning")
     else:
         if st.get("problems", 0) >= 3:
-            push("Waechter laeuft wieder", "Die Seite kann wieder geprüft werden.", priority="low", tags="white_check_mark")
+            push("Waechter laeuft wieder", "Die Seite kann wieder geprüft werden.", priority="high", tags="white_check_mark")
         st["problems"] = 0
         prev = st.get("available", [])
         new = [x for x in sizes if x not in prev]
@@ -272,16 +272,16 @@ def main():
                  priority="urgent", tags="rotating_light")
         elif new:
             push("Neue Groessen verfuegbar", f"Neu: {fmt(new)} – {SIZE} weiterhin ausverkauft.",
-                 priority="default", tags="shopping_cart")
+                 priority="high", tags="shopping_cart")
         if SIZE in gone:
-            push(f"Groesse {SIZE} wieder weg", f"{SIZE} ist wieder ausverkauft.", priority="low", tags="x")
+            push(f"Groesse {SIZE} wieder weg", f"{SIZE} ist wieder ausverkauft.", priority="high", tags="x")
 
         if DAILY_STATUS and not first_run:
             if SIZE in sizes:
                 text = f"{SIZE} ist VERFÜGBAR! Alle verfügbaren Größen: {fmt(sizes)}"
             else:
                 text = f"Noch nichts Neues – {SIZE} ausverkauft. Verfügbar: {fmt(sizes)}"
-            push("Waechter-Status", f"{text}\n(Prüfung {now_berlin})", priority="low", tags="calendar")
+            push("Waechter-Status", f"{text}\n(Prüfung {now_berlin})", priority="high", tags="calendar")
         st["available"] = sizes
 
     if DAILY_STATUS:
