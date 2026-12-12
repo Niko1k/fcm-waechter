@@ -140,6 +140,7 @@ def in_queue(page):
 def save_debug(page, name):
     try:
         (OUT / f"{name}.html").write_text(page.content(), encoding="utf-8")
+        (OUT / f"{name}.txt").write_text(page.url + "\n\n" + page.inner_text("body"), encoding="utf-8")
         page.screenshot(path=str(OUT / f"{name}.png"), full_page=True)
     except Exception as e:
         log(f"Debug speichern fehlgeschlagen: {e}")

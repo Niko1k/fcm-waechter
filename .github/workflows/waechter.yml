@@ -57,6 +57,7 @@ jobs:
           git config user.name "waechter-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add state.json
+          if [ "$JACKE_JETZT" = "true" ]; then rm -rf debug; mkdir debug; cp ergebnis/*.txt ergebnis/*.png ergebnis/*.json debug/ 2>/dev/null || true; git add -A debug; fi
           if git diff --cached --quiet; then echo "Keine Aenderung"; exit 0; fi
           git commit -m "Groessen-Stand aktualisiert"
           git pull --rebase
