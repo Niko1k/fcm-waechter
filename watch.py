@@ -183,11 +183,18 @@ def run():
 
         save_debug(page, "seite")
         found = page.evaluate(CHECK_JS, {"size": SIZE, "badWords": UNAVAILABLE_WORDS})
+        # Magento blendet ausverkaufte Groessen teils komplett aus -> andere Groessen da, L fehlt
+        other_sizes = page.evaluate(
+            "() => [...document.querySelectorAll('.swatch-option.text, .swatch-option')]"
+            ".map(e => (e.innerText || '').trim()).filter(Boolean)")
+        log(f"Größenauswahl auf der Seite: {other_sizes}")
         (OUT / "gefunden.json").write_text(json.dumps(found, ensure_ascii=False, indent=2), encoding="utf-8")
         browser.close()
 
     log(f"Gefundene Elemente für {SIZE}: {json.dumps(found, ensure_ascii=False)}")
     if not found:
+        if other_sizes:
+            return "ausverkauft", f"Größe {SIZE} wird nicht angeboten (vorhanden: {', '.join(other_sizes)})"
         return "unklar", f"Größe {SIZE} nicht auf der Seite erkannt"
     if any(not f["unavailable"] for f in found):
         return "verfuegbar", f"Größe {SIZE} ist auswählbar"
