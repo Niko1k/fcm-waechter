@@ -1,0 +1,46 @@
+name: Groessen-Waechter
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"     # alle 30 Minuten (GitHub kann sich etwas verspaeten)
+  workflow_dispatch:
+    inputs:
+      test_handschuhe:
+        description: "Testlauf mit den Softshell-Handschuhen"
+        type: boolean
+        default: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SIZE: "L"
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      JACKE_URL: "https://www.merchandising-onlineshop.com/fc-magdeburg/clubfans-kurvenjacke-19651368.html"
+      TEST_URL: "https://www.merchandising-onlineshop.com/fc-magdeburg/softshell-handschuhe-1-fcm-19655449.html"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Playwright installieren
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Verfuegbarkeit pruefen
+        env:
+          PRODUCT_URL: ${{ (github.event_name == 'workflow_dispatch' && inputs.test_handschuhe) && env.TEST_URL || env.JACKE_URL }}
+          TEST_MODE: ${{ github.event_name == 'workflow_dispatch' }}
+        run: python watch.py
+
+      - name: Screenshot und HTML speichern
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ergebnis
+          path: ergebnis/
+          retention-days: 3
