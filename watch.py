@@ -220,7 +220,8 @@ def run():
 
 
 STATE_FILE = Path("state.json")
-DAILY_STATUS = os.environ.get("DAILY_STATUS", "false").lower() == "true"
+DAILY_MODE = os.environ.get("DAILY_STATUS", "auto").lower()   # auto | true | false
+STATUS_HOURS = [9, 19]   # Statusbericht ab 9 und ab 19 Uhr (Berliner Zeit)
 
 
 def fmt(sizes):
@@ -240,13 +241,22 @@ def main():
             f.write(f"### Ergebnis: {status}\n{info}\n\nVerfügbare Größen: {fmt(sizes or [])}\n\n{URL}\n")
 
     if TEST_MODE:
-        push(f"Test: Groesse {SIZE} = {status}", f"{info}\nVerfügbar: {fmt(sizes or [])}")
+        push(f"Status jetzt: Groesse {SIZE} = {status}", f"{info}\nVerfügbar: {fmt(sizes or [])}")
         sys.exit(0 if sizes is not None else 1)
 
     state = json.loads(STATE_FILE.read_text(encoding="utf-8")) if STATE_FILE.exists() else {}
     first_run = URL not in state
     st = state.setdefault(URL, {"available": [], "problems": 0})
-    now_berlin = datetime.now(ZoneInfo("Europe/Berlin")).strftime("%d.%m. %H:%M")
+    now_dt = datetime.now(ZoneInfo("Europe/Berlin"))
+    now_berlin = now_dt.strftime("%d.%m. %H:%M")
+    slot = None
+    for h in STATUS_HOURS:
+        if now_dt.hour >= h:
+            slot = f"{now_dt:%Y-%m-%d}-{h}"
+    if DAILY_MODE == "auto":
+        DAILY_STATUS = slot is not None and st.get("last_status_slot") != slot
+    else:
+        DAILY_STATUS = DAILY_MODE == "true"
 
     if sizes is None:
         st["problems"] = st.get("problems", 0) + 1
@@ -276,7 +286,7 @@ def main():
         if SIZE in gone:
             push(f"Groesse {SIZE} wieder weg", f"{SIZE} ist wieder ausverkauft.", priority="high", tags="x")
 
-        if DAILY_STATUS and not first_run:
+        if DAILY_STATUS:
             if SIZE in sizes:
                 text = f"{SIZE} ist VERFÜGBAR! Alle verfügbaren Größen: {fmt(sizes)}"
             else:
@@ -286,6 +296,8 @@ def main():
 
     if DAILY_STATUS:
         st["last_daily"] = now_berlin
+        if slot:
+            st["last_status_slot"] = slot
     st["last_check"] = now_berlin
     STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     sys.exit(0)

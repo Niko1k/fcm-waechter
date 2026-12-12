@@ -1,68 +1,98 @@
 name: Groessen-Waechter
 
+# Dauerlauf: ein Lauf prueft ca. 5,5 Stunden lang alle 30 Minuten die Jacke
+# und startet sich danach selbst neu. Der Zeitplan unten ist nur ein Ersatz-Anstoss,
+# falls die Kette einmal abreisst.
+
 on:
   schedule:
-    - cron: "*/30 * * * *"    # Pruefung alle 30 Minuten (GitHub kann sich etwas verspaeten)
-    - cron: "7 8 * * *"       # Statusbericht ca. 9:07 Uhr (Winterzeit; Sommerzeit 10:07)
-    - cron: "7 18 * * *"      # Statusbericht ca. 19:07 Uhr (Winterzeit; Sommerzeit 20:07)
+    - cron: "17 */6 * * *"
   push:
-    paths: ["test-trigger.txt"]   # Testlauf (Handschuhe); mit "[jacke]" in der Commit-Nachricht: Jacke jetzt pruefen
+    paths: ["test-trigger.txt"]   # Testlauf Handschuhe; mit "[jacke]" in der Commit-Nachricht: Jacke jetzt pruefen
   workflow_dispatch:
     inputs:
-      test_handschuhe:
-        description: "Testlauf mit den Softshell-Handschuhen (ohne Haken: Jacke jetzt pruefen + Status senden)"
-        type: boolean
-        default: true
+      modus:
+        description: "Was soll laufen?"
+        type: choice
+        default: jacke_jetzt
+        options:
+          - jacke_jetzt       # Jacke einmal pruefen und Status schicken
+          - test_handschuhe   # Test mit den Handschuhen
+          - dauerlauf         # Waechter (neu) starten
 
 permissions:
-  contents: write   # um sich die Groessen in state.json zu merken
-
-concurrency:
-  group: waechter
-  cancel-in-progress: false
+  contents: write   # Groessen in state.json merken
+  actions: write    # sich selbst neu starten
 
 jobs:
-  check:
+  dauerlauf:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.modus == 'dauerlauf') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[dauerlauf]'))
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 355
+    concurrency:
+      group: dauerlauf
+      cancel-in-progress: false
     env:
       SIZE: "L"
-      IS_TEST: ${{ (github.event_name == 'push' && !contains(github.event.head_commit.message, '[jacke]')) || (github.event_name == 'workflow_dispatch' && inputs.test_handschuhe) }}
-      JACKE_JETZT: ${{ (github.event_name == 'push' && contains(github.event.head_commit.message, '[jacke]')) || (github.event_name == 'workflow_dispatch' && !inputs.test_handschuhe) }}
       NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
-      JACKE_URL: "https://www.merchandising-onlineshop.com/fc-magdeburg/clubfans-kurvenjacke-19651368.html"
-      TEST_URL: "https://www.merchandising-onlineshop.com/fc-magdeburg/softshell-handschuhe-1-fcm-19655449.html"
+      PRODUCT_URL: "https://www.merchandising-onlineshop.com/fc-magdeburg/clubfans-kurvenjacke-19651368.html"
+      TEST_MODE: "false"
+      DAILY_STATUS: "auto"
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
       - name: Playwright installieren
         run: |
           pip install playwright
           python -m playwright install --with-deps chromium
-
-      - name: Verfuegbarkeit pruefen
-        env:
-          PRODUCT_URL: ${{ env.IS_TEST == 'true' && env.TEST_URL || env.JACKE_URL }}
-          TEST_MODE: ${{ env.IS_TEST }}
-          DAILY_STATUS: ${{ github.event.schedule == '7 8 * * *' || github.event.schedule == '7 18 * * *' || env.JACKE_JETZT == 'true' }}
-        run: python watch.py
-
-      - name: Groessen merken
-        if: always() && env.IS_TEST != 'true'
+      - name: Alle 30 Minuten pruefen (ca. 5,5 Stunden)
         run: |
           git config user.name "waechter-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add state.json
-          if [ "$JACKE_JETZT" = "true" ]; then rm -rf debug; mkdir debug; cp ergebnis/*.txt ergebnis/*.png ergebnis/*.json debug/ 2>/dev/null || true; git add -A debug; fi
-          if git diff --cached --quiet; then echo "Keine Aenderung"; exit 0; fi
-          git commit -m "Groessen-Stand aktualisiert"
-          git pull --rebase
-          git push
+          ENDE=$((SECONDS + 19800))
+          while true; do
+            git pull -q --rebase || true
+            python watch.py || true
+            git add state.json
+            if ! git diff --cached --quiet; then
+              git commit -q -m "Pruefung $(TZ=Europe/Berlin date '+%d.%m. %H:%M')"
+              git pull -q --rebase && git push -q || echo "Push fehlgeschlagen"
+            fi
+            if [ $((SECONDS + 1800)) -gt $ENDE ]; then break; fi
+            sleep 1800
+          done
+      - name: Naechsten Dauerlauf starten
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run waechter.yml -R "$GITHUB_REPOSITORY" -f modus=dauerlauf
 
+  einmal:
+    if: (github.event_name == 'push' && !contains(github.event.head_commit.message, '[dauerlauf]')) || (github.event_name == 'workflow_dispatch' && inputs.modus != 'dauerlauf')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SIZE: "L"
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      TEST_MODE: "true"
+      JACKE_URL: "https://www.merchandising-onlineshop.com/fc-magdeburg/clubfans-kurvenjacke-19651368.html"
+      TEST_URL: "https://www.merchandising-onlineshop.com/fc-magdeburg/softshell-handschuhe-1-fcm-19655449.html"
+      HANDSCHUHE: ${{ (github.event_name == 'push' && !contains(github.event.head_commit.message, '[jacke]')) || (github.event_name == 'workflow_dispatch' && inputs.modus == 'test_handschuhe') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Playwright installieren
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Einmal pruefen und Status schicken
+        env:
+          PRODUCT_URL: ${{ env.HANDSCHUHE == 'true' && env.TEST_URL || env.JACKE_URL }}
+        run: python watch.py
       - name: Screenshot und HTML speichern
         if: always()
         uses: actions/upload-artifact@v4
