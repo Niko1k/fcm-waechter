@@ -2,7 +2,7 @@ name: Groessen-Waechter
 
 on:
   schedule:
-    - cron: "13,43 * * * *"   # Pruefung alle 30 Minuten (GitHub kann sich etwas verspaeten)
+    - cron: "*/30 * * * *"    # Pruefung alle 30 Minuten (GitHub kann sich etwas verspaeten)
     - cron: "7 8 * * *"       # Statusbericht ca. 9:07 Uhr (Winterzeit; Sommerzeit 10:07)
     - cron: "7 18 * * *"      # Statusbericht ca. 19:07 Uhr (Winterzeit; Sommerzeit 20:07)
   push:

@@ -286,6 +286,7 @@ def main():
 
     if DAILY_STATUS:
         st["last_daily"] = now_berlin
+    st["last_check"] = now_berlin
     STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     sys.exit(0)
 
