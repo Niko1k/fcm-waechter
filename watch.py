@@ -106,7 +106,10 @@ CHECK_JS = r"""
   const swatches = [...document.querySelectorAll(".swatch-option")]
     .filter(e => textOf(e))
     .map(e => ({text: textOf(e), unavailable: e.offsetParent === null ? "hidden" : unavailable(e)}));
-  return {found: results, swatches: swatches};
+  const main = document.querySelector(".product-info-main") || document.body;
+  const outOfStock = !!main.querySelector(".stock.unavailable") ||
+    /nicht auf lager|nicht vorrätig|ausverkauft/i.test(textOf(main));
+  return {found: results, swatches: swatches, outOfStock: outOfStock};
 }
 """
 
@@ -178,7 +181,7 @@ def run():
             page.wait_for_load_state("networkidle", timeout=20_000)
         except PWTimeout:
             pass
-        for txt in ["Alle akzeptieren", "Akzeptieren", "Zustimmen", "Alle Cookies akzeptieren", "Einverstanden"]:
+        for txt in ["Einwilligen", "Alle akzeptieren", "Akzeptieren", "Zustimmen", "Alle Cookies akzeptieren", "Einverstanden"]:
             try:
                 page.get_by_role("button", name=txt).first.click(timeout=1500)
                 log(f"Cookie-Banner geklickt: {txt}")
@@ -208,6 +211,8 @@ def run():
         sizes = [SIZE] if l_available else []
 
     if not found and not swatches:
+        if res.get("outOfStock"):
+            return "ausverkauft", "Artikel komplett nicht auf Lager", []
         return "unklar", f"Größe {SIZE} nicht auf der Seite erkannt", None
     if l_available:
         return "verfuegbar", f"Größe {SIZE} ist auswählbar", sizes
