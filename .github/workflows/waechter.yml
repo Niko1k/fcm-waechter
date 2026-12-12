@@ -6,11 +6,11 @@ on:
     - cron: "7 8 * * *"       # Statusbericht ca. 9:07 Uhr (Winterzeit; Sommerzeit 10:07)
     - cron: "7 18 * * *"      # Statusbericht ca. 19:07 Uhr (Winterzeit; Sommerzeit 20:07)
   push:
-    paths: ["test-trigger.txt"]   # Aenderung an dieser Datei startet einen Testlauf
+    paths: ["test-trigger.txt"]   # Testlauf (Handschuhe); mit "[jacke]" in der Commit-Nachricht: Jacke jetzt pruefen
   workflow_dispatch:
     inputs:
       test_handschuhe:
-        description: "Testlauf mit den Softshell-Handschuhen"
+        description: "Testlauf mit den Softshell-Handschuhen (ohne Haken: Jacke jetzt pruefen + Status senden)"
         type: boolean
         default: true
 
@@ -27,6 +27,8 @@ jobs:
     timeout-minutes: 20
     env:
       SIZE: "L"
+      IS_TEST: ${{ (github.event_name == 'push' && !contains(github.event.head_commit.message, '[jacke]')) || (github.event_name == 'workflow_dispatch' && inputs.test_handschuhe) }}
+      JACKE_JETZT: ${{ (github.event_name == 'push' && contains(github.event.head_commit.message, '[jacke]')) || (github.event_name == 'workflow_dispatch' && !inputs.test_handschuhe) }}
       NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
       JACKE_URL: "https://www.merchandising-onlineshop.com/fc-magdeburg/clubfans-kurvenjacke-19651368.html"
       TEST_URL: "https://www.merchandising-onlineshop.com/fc-magdeburg/softshell-handschuhe-1-fcm-19655449.html"
@@ -44,13 +46,13 @@ jobs:
 
       - name: Verfuegbarkeit pruefen
         env:
-          PRODUCT_URL: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.test_handschuhe)) && env.TEST_URL || env.JACKE_URL }}
-          TEST_MODE: ${{ github.event_name != 'schedule' }}
-          DAILY_STATUS: ${{ github.event.schedule == '7 8 * * *' || github.event.schedule == '7 18 * * *' }}
+          PRODUCT_URL: ${{ env.IS_TEST == 'true' && env.TEST_URL || env.JACKE_URL }}
+          TEST_MODE: ${{ env.IS_TEST }}
+          DAILY_STATUS: ${{ github.event.schedule == '7 8 * * *' || github.event.schedule == '7 18 * * *' || env.JACKE_JETZT == 'true' }}
         run: python watch.py
 
       - name: Groessen merken
-        if: always() && github.event_name == 'schedule'
+        if: always() && env.IS_TEST != 'true'
         run: |
           git config user.name "waechter-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
