@@ -3,6 +3,8 @@ name: Groessen-Waechter
 on:
   schedule:
     - cron: "*/30 * * * *"     # alle 30 Minuten (GitHub kann sich etwas verspaeten)
+  push:
+    paths: ["test-trigger.txt"]   # Aenderung an dieser Datei startet einen Testlauf
   workflow_dispatch:
     inputs:
       test_handschuhe:
@@ -33,8 +35,8 @@ jobs:
 
       - name: Verfuegbarkeit pruefen
         env:
-          PRODUCT_URL: ${{ (github.event_name == 'workflow_dispatch' && inputs.test_handschuhe) && env.TEST_URL || env.JACKE_URL }}
-          TEST_MODE: ${{ github.event_name == 'workflow_dispatch' }}
+          PRODUCT_URL: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.test_handschuhe)) && env.TEST_URL || env.JACKE_URL }}
+          TEST_MODE: ${{ github.event_name != 'schedule' }}
         run: python watch.py
 
       - name: Screenshot und HTML speichern
